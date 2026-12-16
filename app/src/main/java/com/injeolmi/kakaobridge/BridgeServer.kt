@@ -11,7 +11,16 @@ import java.security.MessageDigest
  * Every request needs the Bearer token. 3 auth failures => 30-min
  * Kill-Switch-level lock (see AuthGuard), with progressive delay.
  */
-class BridgeServer(private val ctx: Context, host: String?, port: Int = 8765) : NanoHTTPD(host, port) {
+class BridgeServer(
+    private val ctx: Context,
+    host: String?,
+    port: Int = 8765,
+    sslFactory: javax.net.ssl.SSLServerSocketFactory? = null
+) : NanoHTTPD(host, port) {
+    init {
+        // HTTPS listener (imported publicly-trusted cert); HTTP listener passes null.
+        if (sslFactory != null) makeSecure(sslFactory, null)
+    }
     override fun serve(session: IHTTPSession): Response {
         if (AuthGuard.isLocked()) return json(503, JSONObject().put("error", "locked").put("retryAfterMs", AuthGuard.lockedRemainingMs()))
         if (BridgeState.killSwitch.get()) return json(503, JSONObject().put("error", "kill_switch_on"))
@@ -47,6 +56,29 @@ class BridgeServer(private val ctx: Context, host: String?, port: Int = 8765) : 
                         BridgeState.ReplyResult.UnknownOrExpired -> json(410, JSONObject().put("error", "unknown_or_expired_messageId"))
                         BridgeState.ReplyResult.RoomMismatch -> json(409, JSONObject().put("error", "room_mismatch"))
                         BridgeState.ReplyResult.SendFailed -> json(502, JSONObject().put("error", "send_failed"))
+                    }
+                }
+            }
+            session.method == Method.GET && session.uri == "/rooms" -> {
+                val arr = JSONArray()
+                BridgeState.rooms().forEach { (room, id) -> arr.put(JSONObject().put("room", room).put("messageId", id)) }
+                json(200, JSONObject().put("rooms", arr))
+            }
+            session.method == Method.POST && session.uri == "/send" -> {
+                val body = HashMap<String, String>(); session.parseBody(body)
+                val obj = try { JSONObject(body["postData"] ?: "{}") } catch (e: Exception) { JSONObject() }
+                val room = obj.optString("room"); val text = obj.optString("text")
+                when {
+                    room.isEmpty() -> json(400, JSONObject().put("error", "room_required"))
+                    text.isEmpty() -> json(400, JSONObject().put("error", "text_required"))
+                    else -> {
+                        val (result, usedId) = BridgeState.sendToRoom(room, text)
+                        when (result) {
+                            BridgeState.ReplyResult.Sent -> json(200, JSONObject().put("ok", true).put("room", room).put("messageId", usedId))
+                            BridgeState.ReplyResult.UnknownOrExpired -> json(410, JSONObject().put("error", "no_live_target_for_room"))
+                            BridgeState.ReplyResult.RoomMismatch -> json(409, JSONObject().put("error", "room_mismatch"))
+                            BridgeState.ReplyResult.SendFailed -> json(502, JSONObject().put("error", "send_failed"))
+                        }
                     }
                 }
             }

@@ -3,11 +3,31 @@ import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
 import android.widget.*
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.activity.result.contract.ActivityResultContracts
 import java.security.SecureRandom
+import android.text.InputType
 import android.util.Base64
 
 class MainActivity : AppCompatActivity() {
+    private lateinit var certView: TextView
+    // PKCS#12 cert import for the HTTPS listener (see CertStore / README).
+    private val pickCert = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        val bytes = try { contentResolver.openInputStream(uri)?.readBytes() } catch (e: Exception) { null }
+        if (bytes == null) { Toast.makeText(this, "파일을 읽지 못했어요", Toast.LENGTH_LONG).show(); return@registerForActivityResult }
+        val input = EditText(this).apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD; hint = "PKCS#12 비밀번호" }
+        AlertDialog.Builder(this).setTitle("인증서 비밀번호").setView(input)
+            .setPositiveButton("가져오기") { _, _ ->
+                try {
+                    val summary = CertStore.save(this, bytes, input.text.toString())
+                    certView.text = "HTTPS 인증서 등록됨 (서버 재시작 시 8443 적용)\n$summary"
+                } catch (e: Exception) {
+                    Toast.makeText(this, "인증서 가져오기 실패: 비밀번호/형식 확인", Toast.LENGTH_LONG).show()
+                }
+            }.setNegativeButton("취소", null).show()
+    }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(48, 48, 48, 48) }
@@ -39,6 +59,15 @@ class MainActivity : AppCompatActivity() {
                 else { AuthGuard.reset() } // manual recovery from auth lock
             } }
         layout.addView(kill)
+        certView = TextView(this).apply {
+            text = CertStore.summary(this@MainActivity)?.let { "HTTPS 인증서 등록됨\n$it" }
+                ?: "HTTPS 인증서 없음 (HTTP 8765만 동작)"
+        }
+        layout.addView(Button(this).apply { text = "HTTPS 인증서 가져오기 (.p12)"; setOnClickListener { pickCert.launch("*/*") } })
+        layout.addView(Button(this).apply { text = "HTTPS 인증서 삭제"; setOnClickListener {
+            CertStore.clear(this@MainActivity); certView.text = "HTTPS 인증서 없음 (HTTP 8765만 동작)"
+        } })
+        layout.addView(certView)
         setContentView(ScrollView(this).apply { addView(layout) })
     }
 }

@@ -43,6 +43,6 @@ class KakaoNotificationListener : NotificationListenerService() {
         }
     }
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
-        if (sbn.packageName == KAKAO) BridgeState.invalidateByNotificationKey(sbn.key)
+        if (sbn.packageName == KAKAO) BridgeState.noteNotificationRemoved(sbn.key)
     }
 }

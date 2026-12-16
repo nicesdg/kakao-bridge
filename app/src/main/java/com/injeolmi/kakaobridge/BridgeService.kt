@@ -5,8 +5,13 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 
 class BridgeService : Service() {
-    companion object { const val EXTRA_REQUIRE_TAILNET = "requireTailnet" }
+    companion object {
+        const val EXTRA_REQUIRE_TAILNET = "requireTailnet"
+        const val HTTP_PORT = 8765
+        const val HTTPS_PORT = 8443
+    }
     private var server: BridgeServer? = null
+    private var httpsServer: BridgeServer? = null
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val requireTailnet = intent?.getBooleanExtra(EXTRA_REQUIRE_TAILNET, true) ?: true
         val tailnetIp = Tailnet.findTailscaleIp()
@@ -17,8 +22,14 @@ class BridgeService : Service() {
             return START_NOT_STICKY
         }
         if (server == null) {
-            notify("Kakao Bridge running on ${tailnetIp ?: "all interfaces (override)"}:8765")
-            server = BridgeServer(this, tailnetIp).apply { start() }
+            server = BridgeServer(this, tailnetIp, HTTP_PORT).apply { start() }
+            // HTTPS only when a publicly-trusted cert was imported (see CertStore).
+            val ssl = CertStore.sslServerSocketFactory(this)
+            if (ssl != null) {
+                httpsServer = BridgeServer(this, tailnetIp, HTTPS_PORT, ssl).apply { start() }
+            }
+            val where = tailnetIp ?: "all interfaces (override)"
+            notify("Kakao Bridge running on $where:$HTTP_PORT" + if (httpsServer != null) " + https:$HTTPS_PORT" else "")
         }
         return START_STICKY
     }
@@ -28,6 +39,6 @@ class BridgeService : Service() {
         val notif = NotificationCompat.Builder(this, "bridge").setContentTitle(text).setSmallIcon(android.R.drawable.ic_dialog_info).build()
         startForeground(1, notif)
     }
-    override fun onDestroy() { server?.stop(); server = null; super.onDestroy() }
+    override fun onDestroy() { server?.stop(); server = null; httpsServer?.stop(); httpsServer = null; super.onDestroy() }
     override fun onBind(intent: Intent?): IBinder? = null
 }

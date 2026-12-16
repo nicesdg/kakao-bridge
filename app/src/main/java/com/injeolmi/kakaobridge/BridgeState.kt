@@ -15,27 +15,60 @@ object BridgeState {
     private val seq = AtomicLong(0)
     val queue = ConcurrentLinkedQueue<Incoming>() // memory only, never disk
     private val replyTargets = ConcurrentHashMap<Long, ReplyTarget>()
-    const val REPLY_TTL_MS = 30 * 60 * 1000L
+    const val REPLY_TTL_MS = 12 * 60 * 60 * 1000L // 12h; PendingIntent may die earlier (Kakao cancel/reboot) -> SendFailed
 
     fun enqueue(room: String, sender: String, text: String, replyable: Boolean): Incoming {
         pruneExpired()
         val item = Incoming(seq.incrementAndGet(), room, sender, text, System.currentTimeMillis(), replyable)
         queue.add(item)
-        while (queue.size > 200) { val d = queue.poll() ?: break; replyTargets.remove(d.id) }
+        while (queue.size > 200) { queue.poll() ?: break } // reply targets governed by TTL, not queue
         return item
     }
-    fun registerReplyTarget(t: ReplyTarget) { pruneExpired(); replyTargets[t.messageId] = t }
-    fun invalidateByNotificationKey(key: String) { replyTargets.entries.removeIf { it.value.notificationKey == key } }
+    fun registerReplyTarget(t: ReplyTarget) {
+        pruneExpired()
+        // Keep only the newest target per room: bounds memory, avoids stale-room ambiguity.
+        replyTargets.entries.removeIf { it.value.room == t.room && it.key != t.messageId }
+        replyTargets[t.messageId] = t
+    }
+    // Notification dismissal does NOT invalidate: the captured RemoteInput
+    // PendingIntent often remains sendable after the shade entry is gone.
+    // Targets live until TTL / successful-send failure / kill switch.
+    fun noteNotificationRemoved(key: String) { /* keep target */ }
 
     sealed class ReplyResult { object Sent: ReplyResult(); object UnknownOrExpired: ReplyResult(); object RoomMismatch: ReplyResult(); object SendFailed: ReplyResult() }
 
-    /** One-shot: target consumed atomically before sending; wrong room can never be reached. */
+    /**
+     * Target is bound to exactly one notification/room; wrong room can never
+     * be reached. Reusable until TTL so follow-ups work after the shade
+     * entry is dismissed; removed only on expiry or a failed send
+     * (PendingIntent cancelled by Kakao).
+     */
     fun reply(messageId: Long, expectedRoom: String?, text: String): ReplyResult {
         pruneExpired()
-        val target = replyTargets.remove(messageId) ?: return ReplyResult.UnknownOrExpired
-        if (System.currentTimeMillis() > target.expiresAtMs) return ReplyResult.UnknownOrExpired
+        val target = replyTargets[messageId] ?: return ReplyResult.UnknownOrExpired
         if (!expectedRoom.isNullOrEmpty() && expectedRoom != target.room) return ReplyResult.RoomMismatch
-        return if (target.send(text)) ReplyResult.Sent else ReplyResult.SendFailed
+        return if (target.send(text)) ReplyResult.Sent
+               else { replyTargets.remove(messageId); ReplyResult.SendFailed }
+    }
+
+    /** Rooms with a live reply target, latest messageId per exact room name. */
+    fun rooms(): List<Pair<String, Long>> {
+        pruneExpired()
+        return replyTargets.values.groupBy { it.room }
+            .map { (room, ts) -> room to ts.maxOf { it.messageId } }
+            .sortedBy { it.first }
+    }
+
+    /**
+     * Proactive send to a room that has notified before: exact room-name
+     * match only, uses that room's latest live target. No fallback to any
+     * other room; unknown room -> UnknownOrExpired.
+     */
+    fun sendToRoom(room: String, text: String): Pair<ReplyResult, Long?> {
+        pruneExpired()
+        val target = replyTargets.values.filter { it.room == room }
+            .maxByOrNull { it.messageId } ?: return ReplyResult.UnknownOrExpired to null
+        return reply(target.messageId, room, text) to target.messageId
     }
     private fun pruneExpired() { val now = System.currentTimeMillis(); replyTargets.entries.removeIf { now > it.value.expiresAtMs } }
     fun drain(): List<Incoming> { val out = mutableListOf<Incoming>(); while (true) { out.add(queue.poll() ?: break) }; return out }

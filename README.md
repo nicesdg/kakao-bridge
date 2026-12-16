@@ -31,6 +31,21 @@
 - 공용 Wi-Fi(카페·호텔 등)에서는 "Tailscale IP 없으면 시작 거부"를 끄지 마세요. 끄면 같은 Wi-Fi의 누구나 포트에 닿을 수 있고, 토큰이 평문 HTTP로 오갑니다.
 - 포트포워딩·Funnel 등 Public 인터넷 노출 금지.
 
+## HTTPS (TLS)
+- 인증서를 가져오면 HTTP 8765에 더해 **HTTPS 8443** 리스너가 같은 Tailnet IP에 뜹니다. 인증서·비밀번호는 Android Keystore(AES-GCM) 암호화 저장.
+- **MagicDNS 이름(`galaxy-tab-s6.<tailnet>.ts.net`)용 공개 인증서는 이 앱이 직접 발급받을 수 없습니다.** Tailscale Android 앱은 인증서 발급 기능이 비활성화돼 있고(serve/cert 미지원), `ts.net` 존은 사용자가 제어할 수 없어 ACME DNS-01도 불가능합니다. 자체 서명 인증서는 공개 신뢰가 아니라 커넥터가 거부합니다.
+- 가능한 경로:
+  1. **자체 도메인 인증서 가져오기 (앱 내 구현됨)**: 본인 도메인(예: `bridge.example.com`)에 대해 Let's Encrypt DNS-01로 발급 → 공인 DNS A 레코드를 공기계 Tailnet IP(100.x)로 지정(공인 DNS에 사설 IP 등록 가능, 접속은 Tailnet 안에서만 됨) → PKCS#12로 변환해 앱에서 가져오기. 90일 만료라 갱신 때마다 재가져오기 필요.
+     ```sh
+     certbot certonly --manual --preferred-challenges dns -d bridge.example.com
+     openssl pkcs12 -export -inkey privkey.pem -in fullchain.pem -out bridge.p12
+     ```
+  2. **상시 켜진 PC에서 `tailscale serve` 역프록시 (앱 변경 없음, 자동 갱신)**: PC의 MagicDNS 이름으로 공개 인증서가 자동 발급·갱신되고, PC가 공기계 HTTP로 전달합니다. 단 PC가 꺼지면 끊깁니다.
+     ```sh
+     tailscale serve --bg --https=8443 http://100.x.x.x:8765
+     ```
+  3. **tsnet 내장 (DroidPod 방식)**: Go Tailscale을 앱에 내장하면 앱 자체가 Tailnet 노드가 되어 MagicDNS 인증서를 자동 발급받지만, 네트워킹 스택 교체 수준의 대규모 작업이라 현재 앱에는 넣지 않았습니다.
+
 ## 빌드
 로컬에 Java/Gradle이 없어도 GitHub Actions로 빌드합니다.
 1. 이 폴더를 GitHub 저장소에 push
@@ -50,3 +65,9 @@
 - 토큰·페어링 코드 공유 금지, 유출 시 토큰 재발급 + Kill Switch
 - 인증 실패 3회 잠금에 걸리면 원인을 확인한 뒤 앱에서 Kill Switch를 껐다 켜서 수동 복구
 - 답장은 사용자 승인 후에만 전송하는 흐름 권장
+
+## 2026-12-16 개선: 알림 삭제 후 답장 / 방 이름으로 먼저 보내기
+- 알림을 지워도 답장 대상(RemoteInput PendingIntent)을 유지합니다. TTL 30분 → 12시간, 같은 messageId로 여러 번 답장 가능. 단, 카카오가 PendingIntent를 취소했거나 재부팅하면 `send_failed`(502)가 나고 대상은 제거됩니다. 실제 카톡에서 삭제 후 발송이 되는지 기기 테스트 필요.
+- `GET /rooms`: 살아 있는 답장 대상이 있는 방 목록(방 이름 + 최신 messageId).
+- `POST /send {"room":"♡ 나의 그대 ♡","text":"헬로2"}`: 그 방에서 알림이 온 적 있으면 새 메시지 없이 먼저 보낼 수 있습니다. 방 이름 정확히 일치할 때만, 다른 방으로 폴백 없음. 대상 없으면 410.
+- 한계: 한 번도 알림이 오지 않은 방/사람에게는 보낼 수 없습니다(접근성 자동화 없이는 불가능). 동명 방이 여럿이면 최신 알림 방으로 갑니다.
