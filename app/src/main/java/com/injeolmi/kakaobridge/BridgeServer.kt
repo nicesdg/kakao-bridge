@@ -36,7 +36,9 @@ class BridgeServer(
         }
         AuthGuard.recordSuccess()
         return when {
-            session.method == Method.GET && session.uri == "/health" -> json(200, JSONObject().put("ok", true))
+            session.method == Method.GET && session.uri == "/health" -> json(200, JSONObject().put("ok", true)
+                .put("flavor", BuildConfig.FLAVOR)
+                .put("accessibilityBuiltIn", BuildConfig.ENABLE_ACCESSIBILITY))
             session.method == Method.GET && session.uri == "/messages" -> {
                 val arr = JSONArray()
                 BridgeState.drain().forEach { arr.put(JSONObject().put("messageId", it.id).put("room", it.room).put("sender", it.sender).put("text", it.text).put("timeMs", it.timeMs).put("replyable", it.replyable)) }
@@ -85,6 +87,7 @@ class BridgeServer(
             // + 3-failure lock. Screen text is returned only on request.
             session.method == Method.GET && session.uri == "/accessibility/status" ->
                 json(200, JSONObject()
+                    .put("builtIn", BuildConfig.ENABLE_ACCESSIBILITY)
                     .put("enabled", AccessibilityControl.isEnabled())
                     .put("foregroundPackage", AccessibilityControl.foregroundPackage ?: JSONObject.NULL)
                     .put("whitelist", JSONArray(AccessibilityControl.WHITELIST.toList())))

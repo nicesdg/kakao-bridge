@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Control flavor only: accessibility direct control + package visibility
+     for the whitelisted apps. The notify flavor has none of this. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <queries>
+        <package android:name="com.kakao.talk" />
+        <package android:name="com.towneers.www" />
+        <package android:name="se.volvo.vcc" />
+    </queries>
+    <application>
+        <!-- User enables in Settings > Accessibility; config whitelists
+             packages so other apps are never observed. -->
+        <service android:name=".BridgeAccessibilityService" android:label="Kakao Bridge 직접 제어"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" android:exported="true">
+            <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/accessibility_service_config"/>
+        </service>
+    </application>
+</manifest>

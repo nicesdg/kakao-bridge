@@ -2,8 +2,20 @@
 
 안드로이드 공기계 전용. 카카오톡 알림을 Tailnet 내부망으로 전달하고, 승인된 답장을 알림 RemoteInput으로 전송합니다.
 
+## 두 가지 버전 (Gradle productFlavors, 2026-12-16 분리)
+| | 알림 전용 `notify` | 직접 제어 `control` |
+|---|---|---|
+| 앱 이름 / 패키지 | Kakao Bridge 알림 / `com.injeolmi.kakaobridge` | Kakao Bridge 직접제어 / `com.injeolmi.kakaobridge.control` |
+| 카톡 알림 읽기·답장·방 이름 발송(`/send`) | ✅ | ✅ |
+| AccessibilityService | **APK에 아예 없음** (서비스 선언·설정 XML·화면 읽기 코드 전부 제외, 직접 제어 API는 501) | 포함 (설정에서 켜야 동작, 화이트리스트 앱만) |
+| 카톡 방 열기/선제 전송, 당근·볼보 화면 읽기 | ❌ | ✅ |
+
+- 패키지가 달라 두 버전을 나란히 설치할 수 있지만, **서버(8765 포트)는 한 번에 하나만** 켜세요. 토큰·인증서도 앱별로 따로 저장됩니다.
+- 어느 버전이 떠 있는지는 `GET /health`의 `flavor`/`accessibilityBuiltIn`으로 확인합니다.
+- 소스 분리: 공통 코드는 `app/src/main`, 접근성 구현은 `app/src/control`, 알림 전용 스텁은 `app/src/notify`.
+
 ## 설계 원칙
-- 100% 자체 Kotlin. AccessibilityService는 선택 기능(직접 제어, 기본 꺼짐, 화이트리스트 앱만)
+- 100% 자체 Kotlin. AccessibilityService는 직접 제어 버전(`control`)에만 들어갑니다(기본 꺼짐, 화이트리스트 앱만)
 - NotificationListenerService + RemoteInput 답장
 - 패키지 화이트리스트: `com.kakao.talk`만 처리
 - 서버는 Tailscale IP(100.64.0.0/10)에만 바인딩. Tailscale IP가 없으면 시작 거부(기본값, 앱에서 끌 수 있으나 비권장)
@@ -49,8 +61,9 @@
 ## 빌드
 로컬에 Java/Gradle이 없어도 GitHub Actions로 빌드합니다.
 1. 이 폴더를 GitHub 저장소에 push
-2. Actions 탭 → Build APK → artifact에서 debug APK 다운로드
-로컬 빌드: JDK 17 + `gradle assembleDebug`
+2. Actions 탭 → Build APK → artifact에서 원하는 버전 APK 다운로드
+   (`kakao-bridge-notify-debug` / `kakao-bridge-control-debug`)
+로컬 빌드: JDK 17 + `gradle assembleNotifyDebug assembleControlDebug`
 
 ## 설치/권한 순서 (공기계에서만)
 1. APK 설치 (메인 폰 설치 금지)
@@ -72,8 +85,8 @@
 - `POST /send {"room":"♡ 나의 그대 ♡","text":"헬로2"}`: 그 방에서 알림이 온 적 있으면 새 메시지 없이 먼저 보낼 수 있습니다. 방 이름 정확히 일치할 때만, 다른 방으로 폴백 없음. 대상 없으면 410.
 - 한계: 한 번도 알림이 오지 않은 방/사람에게는 보낼 수 없습니다(접근성 자동화 없이는 불가능). 동명 방이 여럿이면 최신 알림 방으로 갑니다.
 
-## 직접 제어 (AccessibilityService, 선택 기능)
-2026-12-16 추가. 사용자가 설정에서 직접 켜야만 동작합니다(기본 꺼짐). DroidPod처럼 앱을 직접 조작하되, 범위를 화이트리스트로 좁혔습니다.
+## 직접 제어 (AccessibilityService, `control` 버전 전용)
+2026-12-16 추가, 같은 날 버전 분리. 알림 전용(`notify`) APK에는 접근성 코드가 들어 있지 않습니다. 직접 제어 버전에서도 사용자가 설정에서 직접 켜야만 동작합니다(기본 꺼짐). DroidPod처럼 앱을 직접 조작하되, 범위를 화이트리스트로 좁혔습니다.
 
 - **화이트리스트 앱만**: 카카오톡(`com.kakao.talk`), 당근(`com.towneers.www`), 볼보 Cars(`se.volvo.vcc`). `accessibility_service_config.xml`의 `packageNames`와 코드 양쪽에서 강제하므로 다른 앱(금융·인증 등) 화면은 이벤트조차 전달되지 않습니다. 앱 추가는 XML+코드 동시 수정 필요.
 - **화면 내용은 요청 시에만 반환**: 상시 수집·캐시·디스크 저장 없음. 이벤트에서는 포그라운드 패키지명만 기록.
@@ -90,7 +103,7 @@
 - `POST /kakao/send {"room":"♡ 나의 그대 ♡","text":"헬로2"}` — 방 열고 검증 후 입력·전송. 진짜 선제 발송.
 
 ### 켜는 법 (공기계에서)
-1. 앱에서 "접근성 설정 열기" → Kakao Bridge 직접 제어 허용. 사이드로드 APK는 먼저 설정 > 앱 > Kakao Bridge > ⋮ > 제한된 설정 허용이 필요할 수 있음.
+1. 직접 제어 버전 앱에서 "접근성 설정 열기" → Kakao Bridge 직접 제어 허용. 사이드로드 APK는 먼저 설정 > 앱 > Kakao Bridge 직접제어 > ⋮ > 제한된 설정 허용이 필요할 수 있음.
 2. 화면 잠금이 걸리면 조작 불가 — 공기계는 잠금 없음/상시 켜짐 권장.
 3. `GET /accessibility/status`로 `enabled:true` 확인.
 
