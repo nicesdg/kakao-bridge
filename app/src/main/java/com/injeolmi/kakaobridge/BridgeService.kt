@@ -22,11 +22,25 @@ class BridgeService : Service() {
             return START_NOT_STICKY
         }
         if (server == null) {
-            server = BridgeServer(this, tailnetIp, HTTP_PORT).apply { start() }
+            // A previous process may still hold the port after a reinstall.
+            // Report that instead of crashing the whole app on start.
+            try {
+                server = BridgeServer(this, tailnetIp, HTTP_PORT).apply { start() }
+            } catch (e: Exception) {
+                server = null
+                notify("Kakao Bridge 시작 실패: 포트 $HTTP_PORT 사용 중일 수 있어요. 앱을 완전히 종료한 뒤 다시 시작해 주세요.")
+                stopSelf()
+                return START_NOT_STICKY
+            }
             // HTTPS only when a publicly-trusted cert was imported (see CertStore).
-            val ssl = CertStore.sslServerSocketFactory(this)
-            if (ssl != null) {
-                httpsServer = BridgeServer(this, tailnetIp, HTTPS_PORT, ssl).apply { start() }
+            // An HTTPS failure must not take the working HTTP listener down.
+            try {
+                val ssl = CertStore.sslServerSocketFactory(this)
+                if (ssl != null) {
+                    httpsServer = BridgeServer(this, tailnetIp, HTTPS_PORT, ssl).apply { start() }
+                }
+            } catch (e: Exception) {
+                httpsServer = null
             }
             val where = tailnetIp ?: "all interfaces (override)"
             notify("Kakao Bridge running on $where:$HTTP_PORT" + if (httpsServer != null) " + https:$HTTPS_PORT" else "")

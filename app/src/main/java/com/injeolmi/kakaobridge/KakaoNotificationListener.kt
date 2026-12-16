@@ -22,6 +22,12 @@ class KakaoNotificationListener : NotificationListenerService() {
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: return
         val room = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString() ?: title
         val action = sbn.notification.actions?.firstOrNull { it.remoteInputs?.isNotEmpty() == true }
+        // Channel/bank ad notifications have no RemoteInput reply action.
+        // Default: drop them so only personal/group chats are relayed.
+        // The in-app toggle can turn this off to receive everything again.
+        val replyableOnly = getSharedPreferences("bridge", MODE_PRIVATE)
+            .getBoolean("replyableOnly", true)
+        if (replyableOnly && action == null) return
         val item = BridgeState.enqueue(room = room, sender = title, text = text, replyable = action != null)
         if (action != null) {
             val capturedAction = action

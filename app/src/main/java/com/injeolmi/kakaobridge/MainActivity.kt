@@ -48,6 +48,15 @@ class MainActivity : AppCompatActivity() {
         layout.addView(tokenView)
         val requireTailnet = Switch(this).apply { text = "Tailscale IP 없으면 시작 거부 (권장)"; isChecked = true }
         layout.addView(requireTailnet)
+        val prefs = getSharedPreferences("bridge", MODE_PRIVATE)
+        val replyableOnly = Switch(this).apply {
+            text = "답장 가능한 개인·그룹만 받기 (채널 광고 제외)"
+            isChecked = prefs.getBoolean("replyableOnly", true)
+            setOnCheckedChangeListener { _, checked ->
+                prefs.edit().putBoolean("replyableOnly", checked).apply()
+            }
+        }
+        layout.addView(replyableOnly)
         layout.addView(Button(this).apply { text = "서버 시작"; setOnClickListener {
             if (requireTailnet.isChecked && Tailnet.findTailscaleIp() == null) {
                 Toast.makeText(this@MainActivity, "Tailscale IP(100.x)가 없어 시작을 거부했어요. Tailscale 연결을 확인하세요.", Toast.LENGTH_LONG).show()
