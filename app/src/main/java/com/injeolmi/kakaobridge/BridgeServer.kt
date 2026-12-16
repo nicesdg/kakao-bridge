@@ -80,6 +80,53 @@ class BridgeServer(
                     }
                 }
             }
+            // --- Accessibility direct control (whitelist apps only) ---
+            // Same auth gate as everything above: Tailnet binding + Bearer
+            // + 3-failure lock. Screen text is returned only on request.
+            session.method == Method.GET && session.uri == "/accessibility/status" ->
+                json(200, JSONObject()
+                    .put("enabled", AccessibilityControl.isEnabled())
+                    .put("foregroundPackage", AccessibilityControl.foregroundPackage ?: JSONObject.NULL)
+                    .put("whitelist", JSONArray(AccessibilityControl.WHITELIST.toList())))
+            session.method == Method.POST && session.uri == "/screen" -> {
+                val obj = readJsonBody(session)
+                val pkg = obj.optString("package").ifEmpty { null }
+                if (obj.optBoolean("launch") && pkg != null) {
+                    val launched = AccessibilityControl.launch(pkg)
+                    if (launched is AccessibilityControl.Result.Err) return json(launched.http, JSONObject().put("error", launched.code))
+                }
+                val (result, texts) = AccessibilityControl.screenTexts(pkg)
+                when (result) {
+                    is AccessibilityControl.Result.Ok ->
+                        json(200, JSONObject().put("package", result.detail).put("texts", JSONArray(texts)))
+                    is AccessibilityControl.Result.Err ->
+                        json(result.http, JSONObject().put("error", result.code))
+                }
+            }
+            session.method == Method.POST && session.uri == "/app/launch" -> {
+                val pkg = readJsonBody(session).optString("package")
+                if (pkg.isEmpty()) json(400, JSONObject().put("error", "package_required"))
+                else controlResult(AccessibilityControl.launch(pkg))
+            }
+            session.method == Method.POST && session.uri == "/app/click" -> {
+                val obj = readJsonBody(session)
+                val pkg = obj.optString("package"); val text = obj.optString("text")
+                if (pkg.isEmpty() || text.isEmpty()) json(400, JSONObject().put("error", "package_and_text_required"))
+                else controlResult(AccessibilityControl.clickText(pkg, text))
+            }
+            session.method == Method.POST && session.uri == "/app/back" ->
+                controlResult(AccessibilityControl.back())
+            session.method == Method.POST && session.uri == "/kakao/open" -> {
+                val room = readJsonBody(session).optString("room")
+                if (room.isEmpty()) json(400, JSONObject().put("error", "room_required"))
+                else controlResult(AccessibilityControl.kakaoOpenRoom(room))
+            }
+            session.method == Method.POST && session.uri == "/kakao/send" -> {
+                val obj = readJsonBody(session)
+                val room = obj.optString("room"); val text = obj.optString("text")
+                if (room.isEmpty() || text.isEmpty()) json(400, JSONObject().put("error", "room_and_text_required"))
+                else controlResult(AccessibilityControl.kakaoSend(room, text))
+            }
             else -> json(404, JSONObject().put("error", "not_found"))
         }
     }
@@ -119,6 +166,11 @@ class BridgeServer(
         } catch (e: Exception) {
             JSONObject()
         }
+    }
+
+    private fun controlResult(result: AccessibilityControl.Result): Response = when (result) {
+        is AccessibilityControl.Result.Ok -> json(200, JSONObject().put("ok", true).put("detail", result.detail))
+        is AccessibilityControl.Result.Err -> json(result.http, JSONObject().put("error", result.code))
     }
 
     private fun json(code: Int, obj: JSONObject): Response =

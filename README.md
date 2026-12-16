@@ -3,7 +3,7 @@
 안드로이드 공기계 전용. 카카오톡 알림을 Tailnet 내부망으로 전달하고, 승인된 답장을 알림 RemoteInput으로 전송합니다.
 
 ## 설계 원칙
-- 100% 자체 Kotlin, AccessibilityService 사용 금지
+- 100% 자체 Kotlin. AccessibilityService는 선택 기능(직접 제어, 기본 꺼짐, 화이트리스트 앱만)
 - NotificationListenerService + RemoteInput 답장
 - 패키지 화이트리스트: `com.kakao.talk`만 처리
 - 서버는 Tailscale IP(100.64.0.0/10)에만 바인딩. Tailscale IP가 없으면 시작 거부(기본값, 앱에서 끌 수 있으나 비권장)
@@ -71,3 +71,31 @@
 - `GET /rooms`: 살아 있는 답장 대상이 있는 방 목록(방 이름 + 최신 messageId).
 - `POST /send {"room":"♡ 나의 그대 ♡","text":"헬로2"}`: 그 방에서 알림이 온 적 있으면 새 메시지 없이 먼저 보낼 수 있습니다. 방 이름 정확히 일치할 때만, 다른 방으로 폴백 없음. 대상 없으면 410.
 - 한계: 한 번도 알림이 오지 않은 방/사람에게는 보낼 수 없습니다(접근성 자동화 없이는 불가능). 동명 방이 여럿이면 최신 알림 방으로 갑니다.
+
+## 직접 제어 (AccessibilityService, 선택 기능)
+2026-12-16 추가. 사용자가 설정에서 직접 켜야만 동작합니다(기본 꺼짐). DroidPod처럼 앱을 직접 조작하되, 범위를 화이트리스트로 좁혔습니다.
+
+- **화이트리스트 앱만**: 카카오톡(`com.kakao.talk`), 당근(`com.towneers.www`), 볼보 Cars(`se.volvo.vcc`). `accessibility_service_config.xml`의 `packageNames`와 코드 양쪽에서 강제하므로 다른 앱(금융·인증 등) 화면은 이벤트조차 전달되지 않습니다. 앱 추가는 XML+코드 동시 수정 필요.
+- **화면 내용은 요청 시에만 반환**: 상시 수집·캐시·디스크 저장 없음. 이벤트에서는 포그라운드 패키지명만 기록.
+- **기존 보안 그대로**: Tailnet IP 바인딩 + Bearer 토큰 + 인증 실패 3회 30분 잠금 + Kill Switch(켜면 직접 제어도 중단). 모든 직접 제어 API도 같은 인증 게이트 뒤에 있습니다.
+- **카톡 오발송 방지**: 방 이름 정확 일치로 열고, 입력 전·전송 전에 화면에 그 방 이름이 있는지 재검증. 검증 실패 시 타이핑 전에 중단. 방이 채팅 목록에 안 보이면 추측하지 않고 404(`room_not_visible`).
+
+### 직접 제어 API (전부 `Authorization: Bearer <토큰>`)
+- `GET /accessibility/status` — `{enabled, foregroundPackage, whitelist}`
+- `POST /screen {"package":"se.volvo.vcc","launch":true}` — (선택) 앱 실행 후 화면 텍스트 목록 반환. `launch` 생략 시 현재 포그라운드가 그 앱일 때만. 볼보 충전 상태, 당근 매물 화면 읽기에 사용.
+- `POST /app/launch {"package":"com.towneers.www"}` — 화이트리스트 앱 실행
+- `POST /app/click {"package":"se.volvo.vcc","text":"충전"}` — 정확히 일치하는 텍스트 요소 클릭(포그라운드가 그 앱일 때만)
+- `POST /app/back` — 뒤로가기(화이트리스트 앱 포그라운드일 때만)
+- `POST /kakao/open {"room":"♡ 나의 그대 ♡"}` — 카톡 방 열기(알림 이력 없어도 가능, 단 채팅 목록에 보여야 함)
+- `POST /kakao/send {"room":"♡ 나의 그대 ♡","text":"헬로2"}` — 방 열고 검증 후 입력·전송. 진짜 선제 발송.
+
+### 켜는 법 (공기계에서)
+1. 앱에서 "접근성 설정 열기" → Kakao Bridge 직접 제어 허용. 사이드로드 APK는 먼저 설정 > 앱 > Kakao Bridge > ⋮ > 제한된 설정 허용이 필요할 수 있음.
+2. 화면 잠금이 걸리면 조작 불가 — 공기계는 잠금 없음/상시 켜짐 권장.
+3. `GET /accessibility/status`로 `enabled:true` 확인.
+
+### 한계·위험
+- 접근성은 본질적으로 큰 권한입니다. 토큰이 유출되면 화이트리스트 앱 조작이 가능하므로 토큰 관리·Kill Switch가 더 중요해졌습니다. 금융/인증 앱은 공기계에 설치 금지 원칙 유지.
+- 카톡 UI 변경 시 방 열기/전송 버튼 탐지가 깨질 수 있습니다(텍스트 기반 탐지). 전송 버튼 라벨은 전송/보내기/Send 순으로 찾습니다.
+- 채팅 목록에서 스크롤해야 보이는 방은 열 수 없습니다(고정하거나 한 번 열어두면 됨).
+- 계정 제재 가능성은 알림 방식보다 높습니다. 과도한 자동화 금지.

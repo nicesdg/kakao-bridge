@@ -3,6 +3,12 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Package visibility for whitelisted apps only (launch intents). -->
+    <queries>
+        <package android:name="com.kakao.talk" />
+        <package android:name="com.towneers.www" />
+        <package android:name="se.volvo.vcc" />
+    </queries>
     <application android:label="Kakao Bridge" android:theme="@style/Theme.AppCompat.Light.NoActionBar" android:allowBackup="false">
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
@@ -11,5 +17,12 @@
             <intent-filter><action android:name="android.service.notification.NotificationListenerService"/></intent-filter>
         </service>
         <service android:name=".BridgeService" android:foregroundServiceType="dataSync" android:exported="false"/>
+        <!-- Opt-in direct control. User enables in Settings > Accessibility;
+             config whitelists packages so other apps are never observed. -->
+        <service android:name=".BridgeAccessibilityService" android:label="Kakao Bridge 직접 제어"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" android:exported="true">
+            <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/accessibility_service_config"/>
+        </service>
     </application>
 </manifest>
