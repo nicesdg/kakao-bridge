@@ -43,8 +43,7 @@ class BridgeServer(
                 json(200, JSONObject().put("messages", arr))
             }
             session.method == Method.POST && session.uri == "/reply" -> {
-                val body = HashMap<String, String>(); session.parseBody(body)
-                val obj = try { JSONObject(body["postData"] ?: "{}") } catch (e: Exception) { JSONObject() }
+                val obj = readJsonBody(session)
                 val messageId = obj.optLong("messageId", -1L)
                 val room = obj.optString("room").ifEmpty { null }
                 val text = obj.optString("text")
@@ -65,8 +64,7 @@ class BridgeServer(
                 json(200, JSONObject().put("rooms", arr))
             }
             session.method == Method.POST && session.uri == "/send" -> {
-                val body = HashMap<String, String>(); session.parseBody(body)
-                val obj = try { JSONObject(body["postData"] ?: "{}") } catch (e: Exception) { JSONObject() }
+                val obj = readJsonBody(session)
                 val room = obj.optString("room"); val text = obj.optString("text")
                 when {
                     room.isEmpty() -> json(400, JSONObject().put("error", "room_required"))
@@ -85,6 +83,48 @@ class BridgeServer(
             else -> json(404, JSONObject().put("error", "not_found"))
         }
     }
+    /**
+     * Read the request body as UTF-8 directly, bypassing NanoHTTPD.parseBody:
+     * parseBody decodes postData with the charset from Content-Type and falls
+     * back to US-ASCII when the client sends "application/json" without a
+     * charset, which mangles Korean text into replacement characters.
+     */
+    private fun readJsonBody(session: IHTTPSession): JSONObject {
+        return try {
+            val chunked = session.headers["transfer-encoding"]?.contains("chunked", ignoreCase = true) == true
+            val bytes: ByteArray = if (chunked) {
+                // NanoHTTPD de-chunks the stream; read to end of the chunked body.
+                val out = java.io.ByteArrayOutputStream()
+                val tmp = ByteArray(8192)
+                while (true) {
+                    val read = session.inputStream.read(tmp)
+                    if (read < 0) break
+                    out.write(tmp, 0, read)
+                    if (out.size() > MAX_BODY_BYTES) return JSONObject()
+                }
+                out.toByteArray()
+            } else {
+                val len = session.headers["content-length"]?.toIntOrNull() ?: 0
+                if (len <= 0 || len > MAX_BODY_BYTES) return JSONObject()
+                val buf = ByteArray(len)
+                var offset = 0
+                while (offset < len) {
+                    val read = session.inputStream.read(buf, offset, len - offset)
+                    if (read < 0) break
+                    offset += read
+                }
+                buf.copyOf(offset)
+            }
+            JSONObject(String(bytes, Charsets.UTF_8))
+        } catch (e: Exception) {
+            JSONObject()
+        }
+    }
+
     private fun json(code: Int, obj: JSONObject): Response =
-        newFixedLengthResponse(Response.Status.lookup(code), "application/json", obj.toString())
+        newFixedLengthResponse(Response.Status.lookup(code), "application/json; charset=utf-8", obj.toString())
+
+    companion object {
+        private const val MAX_BODY_BYTES = 256 * 1024
+    }
 }
