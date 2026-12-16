@@ -40,9 +40,52 @@ class BridgeServer(
                 .put("flavor", BuildConfig.FLAVOR)
                 .put("accessibilityBuiltIn", BuildConfig.ENABLE_ACCESSIBILITY))
             session.method == Method.GET && session.uri == "/messages" -> {
-                val arr = JSONArray()
-                BridgeState.drain().forEach { arr.put(JSONObject().put("messageId", it.id).put("room", it.room).put("sender", it.sender).put("text", it.text).put("timeMs", it.timeMs).put("replyable", it.replyable)) }
-                json(200, JSONObject().put("messages", arr))
+                val params = session.parameters
+                val consumer = params["consumer"]?.firstOrNull()
+                val sinceRaw = params["since"]?.firstOrNull()
+                val limitRaw = params["limit"]?.firstOrNull()
+                if (consumer == null && sinceRaw == null && limitRaw == null) {
+                    // Legacy drain, unchanged shape (latestMessageId is additive):
+                    // clears only the legacy queue, never the cursor log.
+                    val arr = JSONArray()
+                    BridgeState.drain().forEach { arr.put(messageJson(it)) }
+                    json(200, JSONObject().put("messages", arr)
+                        .put("latestMessageId", BridgeState.latestMessageId()))
+                } else {
+                    // Cursor polling: /messages?consumer=<이름>&since=<messageId>[&limit=<n>]
+                    // Each consumer independently reads its own unread messages;
+                    // see BridgeState.poll for ack/gap/reset semantics.
+                    val since = sinceRaw?.toLongOrNull()
+                    val limit = limitRaw?.toIntOrNull()
+                    when {
+                        sinceRaw != null && since == null ->
+                            json(400, JSONObject().put("error", "invalid_since"))
+                        limitRaw != null && limit == null ->
+                            json(400, JSONObject().put("error", "invalid_limit"))
+                        else -> when (val result = BridgeState.poll(
+                            consumer, since, limit ?: BridgeState.DEFAULT_PAGE_LIMIT)) {
+                            is BridgeState.CursorResult.Ok -> {
+                                val page = result.page
+                                val arr = JSONArray()
+                                page.messages.forEach { arr.put(messageJson(it)) }
+                                json(200, JSONObject()
+                                    .put("consumer", page.consumer ?: JSONObject.NULL)
+                                    .put("messages", arr)
+                                    .put("nextCursor", page.nextCursor)
+                                    .put("latestMessageId", page.latestMessageId)
+                                    .put("oldestAvailableId", page.oldestAvailableId ?: JSONObject.NULL)
+                                    .put("gap", page.gap)
+                                    .put("cursorReset", page.cursorReset))
+                            }
+                            BridgeState.CursorResult.InvalidConsumer ->
+                                json(400, JSONObject().put("error", "invalid_consumer"))
+                            BridgeState.CursorResult.InvalidSince ->
+                                json(400, JSONObject().put("error", "invalid_since"))
+                            BridgeState.CursorResult.InvalidLimit ->
+                                json(400, JSONObject().put("error", "invalid_limit"))
+                        }
+                    }
+                }
             }
             session.method == Method.POST && session.uri == "/reply" -> {
                 val obj = readJsonBody(session)
@@ -170,6 +213,10 @@ class BridgeServer(
             JSONObject()
         }
     }
+
+    private fun messageJson(it: Incoming): JSONObject = JSONObject()
+        .put("messageId", it.id).put("room", it.room).put("sender", it.sender)
+        .put("text", it.text).put("timeMs", it.timeMs).put("replyable", it.replyable)
 
     private fun controlResult(result: AccessibilityControl.Result): Response = when (result) {
         is AccessibilityControl.Result.Ok -> json(200, JSONObject().put("ok", true).put("detail", result.detail))
