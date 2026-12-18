@@ -104,7 +104,7 @@
 ## 직접 제어 (AccessibilityService, `control` 버전 전용)
 2026-12-16 추가, 같은 날 버전 분리. 알림 전용(`notify`) APK에는 접근성 코드가 들어 있지 않습니다. 직접 제어 버전에서도 사용자가 설정에서 직접 켜야만 동작합니다(기본 꺼짐). DroidPod처럼 앱을 직접 조작하되, 범위를 화이트리스트로 좁혔습니다.
 
-- **화이트리스트 앱만**: 카카오톡(`com.kakao.talk`), 당근(`com.towneers.www`), 볼보 Cars(`se.volvo.vcc`). `accessibility_service_config.xml`의 `packageNames`와 코드 양쪽에서 강제하므로 다른 앱(금융·인증 등) 화면은 이벤트조차 전달되지 않습니다. 앱 추가는 XML+코드 동시 수정 필요.
+- **화이트리스트 앱만**: 카카오톡(`com.kakao.talk`), 당근(`com.towneers.www`), 볼보 Cars(`se.volvo.vcc`), JaDE HR(`com.ehcg.app`). `accessibility_service_config.xml`의 `packageNames`와 코드 양쪽에서 강제하므로 다른 앱(금융·인증 등) 화면은 이벤트조차 전달되지 않습니다. 앱 추가는 XML+코드 동시 수정 필요.
 - **화면 내용은 요청 시에만 반환**: 상시 수집·캐시·디스크 저장 없음. 이벤트에서는 포그라운드 패키지명만 기록.
 - **기존 보안 그대로**: Tailnet IP 바인딩 + Bearer 토큰 + 인증 실패 3회 30분 잠금 + Kill Switch(켜면 직접 제어도 중단). 모든 직접 제어 API도 같은 인증 게이트 뒤에 있습니다.
 - **카톡 오발송 방지**: 방 이름 정확 일치로 열고, 입력 전·전송 전에 화면에 그 방 이름이 있는지 재검증. 검증 실패 시 타이핑 전에 중단. 방이 채팅 목록에 안 보이면 추측하지 않고 404(`room_not_visible`).
@@ -128,3 +128,16 @@
 - 카톡 UI 변경 시 방 열기/전송 버튼 탐지가 깨질 수 있습니다(텍스트 기반 탐지). 전송 버튼 라벨은 전송/보내기/Send 순으로 찾습니다.
 - 채팅 목록에서 스크롤해야 보이는 방은 열 수 없습니다(고정하거나 한 번 열어두면 됨).
 - 계정 제재 가능성은 알림 방식보다 높습니다. 과도한 자동화 금지.
+
+## JaDE HR 제어 (2026-12-18 추가, v0.3.0)
+- 화이트리스트에 JaDE HR(`com.ehcg.app`) 추가 (XML `packageNames` + 코드 `WHITELIST` + manifest `<queries>`).
+- **JaDE HR이 설치된 기기와 같은 기기**에 직접제어 버전을 설치해야 합니다. 공기계에 JaDE HR이 없으면 공기계에서는 제어할 수 없습니다.
+- 제스처 허용(`canPerformGestures=true`): WebView 화면에서 스크롤/탭 폴백용.
+- 새/확장 API (전부 Bearer 인증, 포그라운드가 해당 앱일 때만):
+  - `POST /screen {"package":"com.ehcg.app","launch":true}` — 기존 `texts`에 더해 `nodes[]`(text/desc/class/bounds/clickable/editable/scrollable) 반환
+  - `POST /app/click {"package":"com.ehcg.app","text":"근태","contains":true}` — `contains:true`면 부분 일치 클릭
+  - `POST /app/scroll {"package":"com.ehcg.app","direction":"down"}` — `down|up`, 스크롤 노드 액션 실패 시 스와이프 제스처
+  - `POST /app/tap {"package":"com.ehcg.app","x":500,"y":800}` — 창 기준 0~1000 정규화 좌표 탭
+  - `POST /app/input {"package":"com.ehcg.app","text":"...","hint":"사유","index":0,"append":false}` — 편집 필드 선택: hint 부분일치 → index → 포커스 → 첫 필드
+  - `POST /app/launch`, `POST /app/back` 기존 그대로 사용
+- 급여명세서 등 금융 정보 화면은 읽지 마세요. 근태 기록은 GPS/WiFi 기반이라 자동 출퇴근 조작은 회사 규정 확인 후에만.

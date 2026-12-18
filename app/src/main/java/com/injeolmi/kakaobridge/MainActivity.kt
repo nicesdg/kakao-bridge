@@ -35,7 +35,7 @@ class MainActivity : AppCompatActivity() {
         layout.addView(TextView(this).apply { text = "Kakao Bridge $modeLabel (공기계 전용)\n1) 알림 접근 권한 허용\n2) 토큰 생성/저장\n3) Tailscale 연결 후 서버 시작\n메인 폰 설치 금지"; textSize = 16f })
         layout.addView(Button(this).apply { text = "알림 접근 권한 열기"; setOnClickListener { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) } })
         if (BuildConfig.ENABLE_ACCESSIBILITY) {
-            layout.addView(TextView(this).apply { text = "직접 제어: 접근성을 켜면 카톡 방 열기/전송, 당근·볼보 화면 읽기가 가능해요. 화이트리스트 앱만, 화면 내용은 요청 시에만 반환돼요. 사이드로드 앱은 설정 > 앱 > Kakao Bridge 직접제어 > 제한된 설정 허용이 먼저 필요할 수 있어요." })
+            layout.addView(TextView(this).apply { text = "직접 제어: 접근성을 켜면 카톡 방 열기/전송, 당근·볼보·JaDE HR 화면 읽기/클릭/스크롤/텍스트 입력이 가능해요. 화이트리스트 앱만, 화면 내용은 요청 시에만 반환돼요. 사이드로드 앱은 설정 > 앱 > Kakao Bridge 직접제어 > 제한된 설정 허용이 먼저 필요할 수 있어요." })
             layout.addView(Button(this).apply { text = "접근성 설정 열기 (직접 제어)"; setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } })
         }
         val tokenView = TextView(this)

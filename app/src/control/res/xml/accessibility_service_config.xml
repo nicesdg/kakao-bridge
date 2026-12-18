@@ -6,7 +6,7 @@
     android:accessibilityFeedbackType="feedbackGeneric"
     android:accessibilityFlags="flagRetrieveInteractiveWindows|flagReportViewIds"
     android:canRetrieveWindowContent="true"
-    android:canPerformGestures="false"
+    android:canPerformGestures="true"
     android:description="@string/accessibility_description"
     android:notificationTimeout="100"
-    android:packageNames="com.kakao.talk,com.towneers.www,se.volvo.vcc" />
+    android:packageNames="com.kakao.talk,com.towneers.www,se.volvo.vcc,com.ehcg.app" />

@@ -2,7 +2,10 @@ package com.injeolmi.kakaobridge
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
+import android.graphics.Path
+import android.graphics.Rect
 import android.os.Bundle
+import android.accessibilityservice.GestureDescription
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
@@ -37,9 +40,10 @@ class BridgeAccessibilityService : AccessibilityService() {
 }
 
 object AccessibilityControl {
-    /** KakaoTalk, Daangn, Volvo Cars. Keep in sync with the XML config. */
-    val WHITELIST = setOf("com.kakao.talk", "com.towneers.www", "se.volvo.vcc")
+    /** KakaoTalk, Daangn, Volvo Cars, JaDE HR. Keep in sync with the XML config. */
+    val WHITELIST = setOf("com.kakao.talk", "com.towneers.www", "se.volvo.vcc", "com.ehcg.app")
     const val KAKAO = "com.kakao.talk"
+    const val JADE_HR = "com.ehcg.app"
 
     @Volatile var foregroundPackage: String? = null
 
@@ -80,6 +84,35 @@ object AccessibilityControl {
      * whitelisted app. Read on demand only; caller returns it in the HTTP
      * response and it is not stored anywhere.
      */
+    /** Detailed node snapshot for generic apps (e.g. JaDE HR WebView):
+     *  text/desc, class, bounds, clickable/editable/scrollable flags. */
+    data class NodeInfo(val text: String, val desc: String, val cls: String,
+                        val bounds: String, val clickable: Boolean,
+                        val editable: Boolean, val scrollable: Boolean)
+    fun screenNodes(expectedPackage: String?): Pair<Result, List<NodeInfo>> {
+        val r = root() ?: return Result.Err("no_active_window", 503) to emptyList()
+        val pkg = r.packageName?.toString()
+        if (pkg == null || pkg !in WHITELIST) return Result.Err("foreground_not_whitelisted") to emptyList()
+        if (!expectedPackage.isNullOrEmpty() && expectedPackage != pkg)
+            return Result.Err("foreground_mismatch:$pkg") to emptyList()
+        val out = mutableListOf<NodeInfo>()
+        collectNodes(r, out)
+        return Result.Ok(pkg) to out.take(400)
+    }
+    private fun collectNodes(node: AccessibilityNodeInfo, out: MutableList<NodeInfo>) {
+        if (out.size >= 600) return
+        val text = node.text?.toString()?.trim().orEmpty()
+        val desc = node.contentDescription?.toString()?.trim().orEmpty()
+        if (text.isNotEmpty() || desc.isNotEmpty() || node.isEditable || node.isScrollable) {
+            val b = Rect(); node.getBoundsInScreen(b)
+            out.add(NodeInfo(text.take(500), desc.take(500),
+                node.className?.toString().orEmpty(),
+                "${b.left},${b.top},${b.right},${b.bottom}",
+                node.isClickable, node.isEditable, node.isScrollable))
+        }
+        for (i in 0 until node.childCount) node.getChild(i)?.let { collectNodes(it, out) }
+    }
+
     fun screenTexts(expectedPackage: String?): Pair<Result, List<String>> {
         val r = root() ?: return Result.Err("no_active_window", 503) to emptyList()
         val pkg = r.packageName?.toString()
@@ -122,6 +155,109 @@ object AccessibilityControl {
         if (r.packageName?.toString() != pkg) return Result.Err("foreground_mismatch")
         val node = findByExactText(r, text) ?: return Result.Err("text_not_found", 404)
         return if (clickNode(node)) Result.Ok(text) else Result.Err("click_failed")
+    }
+
+
+    private fun checkForeground(pkg: String): Pair<Result?, AccessibilityNodeInfo?> {
+        if (pkg !in WHITELIST) return Result.Err("package_not_whitelisted", 403) to null
+        val r = root() ?: return Result.Err("no_active_window", 503) to null
+        if (r.packageName?.toString() != pkg) return Result.Err("foreground_mismatch") to null
+        return null to r
+    }
+
+    /** Click first element whose text/desc contains [text] (for WebView UIs). */
+    fun clickContains(pkg: String, text: String): Result {
+        val (err, r) = checkForeground(pkg); if (err != null) return err
+        val candidates = r!!.findAccessibilityNodeInfosByText(text) ?: emptyList()
+        val node = candidates.firstOrNull {
+            it.text?.toString()?.contains(text) == true ||
+            it.contentDescription?.toString()?.contains(text) == true
+        } ?: return Result.Err("text_not_found", 404)
+        return if (clickNode(node)) Result.Ok(text) else Result.Err("click_failed")
+    }
+
+    private fun findScrollable(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        if (node.isScrollable) return node
+        for (i in 0 until node.childCount) {
+            node.getChild(i)?.let { findScrollable(it)?.let { f -> return f } }
+        }
+        return null
+    }
+
+    /** Scroll down/up. Tries ACTION_SCROLL on a scrollable node first,
+     *  falls back to a swipe gesture (needed for WebView screens). */
+    fun scroll(pkg: String, direction: String): Result {
+        val (err, r) = checkForeground(pkg); if (err != null) return err
+        val down = direction.lowercase() in listOf("down", "forward", "next")
+        val action = if (down) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+                     else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+        val scrollable = findScrollable(r!!)
+        if (scrollable != null && scrollable.performAction(action)) return Result.Ok(direction)
+        // Gesture fallback: swipe up to reveal content below (down), vice versa.
+        val b = Rect(); r.getBoundsInScreen(b)
+        val cx = (b.left + b.right) / 2f
+        val y1 = if (down) b.top + b.height() * 0.75f else b.top + b.height() * 0.25f
+        val y2 = if (down) b.top + b.height() * 0.25f else b.top + b.height() * 0.75f
+        return if (gesture(Path().apply { moveTo(cx, y1); lineTo(cx, y2) }, 350))
+            Result.Ok("$direction:gesture") else Result.Err("scroll_failed")
+    }
+
+    /** Tap at normalized coordinates (0..1000) of the app window. */
+    fun tap(pkg: String, xRatio: Double, yRatio: Double): Result {
+        val (err, r) = checkForeground(pkg); if (err != null) return err
+        if (xRatio !in 0.0..1000.0 || yRatio !in 0.0..1000.0)
+            return Result.Err("coords_out_of_range", 400)
+        val b = Rect(); r!!.getBoundsInScreen(b)
+        val x = b.left + b.width() * (xRatio / 1000.0).toFloat()
+        val y = b.top + b.height() * (yRatio / 1000.0).toFloat()
+        return if (gesture(Path().apply { moveTo(x, y) }, 80))
+            Result.Ok("$xRatio,$yRatio") else Result.Err("tap_failed")
+    }
+
+    private fun gesture(path: Path, durationMs: Long): Boolean {
+        val svc = service() ?: return false
+        val stroke = GestureDescription.StrokeDescription(path, 0, durationMs)
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        val latch = java.util.concurrent.CountDownLatch(1)
+        var ok = false
+        val dispatched = svc.dispatchGesture(gesture,
+            object : AccessibilityService.GestureResultCallback() {
+                override fun onCompleted(g: GestureDescription?) { ok = true; latch.countDown() }
+                override fun onCancelled(g: GestureDescription?) { latch.countDown() }
+            }, null)
+        if (!dispatched) return false
+        latch.await(3, java.util.concurrent.TimeUnit.SECONDS)
+        return ok
+    }
+
+    private fun collectEditTexts(node: AccessibilityNodeInfo, out: MutableList<AccessibilityNodeInfo>) {
+        if (node.isEditable || node.className?.toString()?.contains("EditText") == true) out.add(node)
+        for (i in 0 until node.childCount) node.getChild(i)?.let { collectEditTexts(it, out) }
+    }
+
+    /** Set text into an editable field. Selection order: [hint] match
+     *  (hint/text/desc contains), else [index]-th editable, else focused,
+     *  else first editable. Appends instead of replacing if [append]. */
+    fun inputText(pkg: String, text: String, hint: String?, index: Int, append: Boolean): Result {
+        val (err, r) = checkForeground(pkg); if (err != null) return err
+        val edits = mutableListOf<AccessibilityNodeInfo>(); collectEditTexts(r!!, edits)
+        if (edits.isEmpty()) return Result.Err("input_not_found", 404)
+        val target = when {
+            !hint.isNullOrEmpty() -> edits.firstOrNull {
+                listOf(it.hintText, it.text, it.contentDescription)
+                    .any { v -> v?.toString()?.contains(hint) == true }
+            } ?: return Result.Err("input_hint_not_found", 404)
+            index in edits.indices -> edits[index]
+            else -> edits.firstOrNull { it.isFocused } ?: edits.first()
+        }
+        target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        val newText = if (append) (target.text?.toString().orEmpty() + text) else text
+        val args = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, newText)
+        }
+        return if (target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args))
+            Result.Ok("input") else Result.Err("set_text_failed")
     }
 
     fun back(): Result {

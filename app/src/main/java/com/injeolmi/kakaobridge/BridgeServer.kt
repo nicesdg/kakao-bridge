@@ -143,8 +143,16 @@ class BridgeServer(
                 }
                 val (result, texts) = AccessibilityControl.screenTexts(pkg)
                 when (result) {
-                    is AccessibilityControl.Result.Ok ->
-                        json(200, JSONObject().put("package", result.detail).put("texts", JSONArray(texts)))
+                    is AccessibilityControl.Result.Ok -> {
+                        val (_, nodes) = AccessibilityControl.screenNodes(pkg)
+                        val nodeArr = JSONArray()
+                        nodes.forEach { n -> nodeArr.put(JSONObject()
+                            .put("text", n.text).put("desc", n.desc).put("class", n.cls)
+                            .put("bounds", n.bounds).put("clickable", n.clickable)
+                            .put("editable", n.editable).put("scrollable", n.scrollable)) }
+                        json(200, JSONObject().put("package", result.detail)
+                            .put("texts", JSONArray(texts)).put("nodes", nodeArr))
+                    }
                     is AccessibilityControl.Result.Err ->
                         json(result.http, JSONObject().put("error", result.code))
                 }
@@ -158,7 +166,30 @@ class BridgeServer(
                 val obj = readJsonBody(session)
                 val pkg = obj.optString("package"); val text = obj.optString("text")
                 if (pkg.isEmpty() || text.isEmpty()) json(400, JSONObject().put("error", "package_and_text_required"))
+                else if (obj.optBoolean("contains")) controlResult(AccessibilityControl.clickContains(pkg, text))
                 else controlResult(AccessibilityControl.clickText(pkg, text))
+            }
+            session.method == Method.POST && session.uri == "/app/scroll" -> {
+                val obj = readJsonBody(session)
+                val pkg = obj.optString("package")
+                val direction = obj.optString("direction").ifEmpty { "down" }
+                if (pkg.isEmpty()) json(400, JSONObject().put("error", "package_required"))
+                else controlResult(AccessibilityControl.scroll(pkg, direction))
+            }
+            session.method == Method.POST && session.uri == "/app/tap" -> {
+                val obj = readJsonBody(session)
+                val pkg = obj.optString("package")
+                if (pkg.isEmpty() || !obj.has("x") || !obj.has("y"))
+                    json(400, JSONObject().put("error", "package_x_y_required"))
+                else controlResult(AccessibilityControl.tap(pkg, obj.optDouble("x"), obj.optDouble("y")))
+            }
+            session.method == Method.POST && session.uri == "/app/input" -> {
+                val obj = readJsonBody(session)
+                val pkg = obj.optString("package"); val text = obj.optString("text")
+                if (pkg.isEmpty()) json(400, JSONObject().put("error", "package_required"))
+                else controlResult(AccessibilityControl.inputText(pkg, text,
+                    obj.optString("hint").ifEmpty { null },
+                    obj.optInt("index", -1), obj.optBoolean("append")))
             }
             session.method == Method.POST && session.uri == "/app/back" ->
                 controlResult(AccessibilityControl.back())

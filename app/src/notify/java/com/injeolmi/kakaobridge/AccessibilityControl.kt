@@ -23,6 +23,14 @@ object AccessibilityControl {
     fun launch(pkg: String): Result = unsupported()
     fun screenTexts(expectedPackage: String?): Pair<Result, List<String>> = unsupported() to emptyList()
     fun clickText(pkg: String, text: String): Result = unsupported()
+    fun clickContains(pkg: String, text: String): Result = unsupported()
+    fun scroll(pkg: String, direction: String): Result = unsupported()
+    fun tap(pkg: String, xRatio: Double, yRatio: Double): Result = unsupported()
+    fun inputText(pkg: String, text: String, hint: String?, index: Int, append: Boolean): Result = unsupported()
+    data class NodeInfo(val text: String, val desc: String, val cls: String,
+                        val bounds: String, val clickable: Boolean,
+                        val editable: Boolean, val scrollable: Boolean)
+    fun screenNodes(expectedPackage: String?): Pair<Result, List<NodeInfo>> = unsupported() to emptyList()
     fun back(): Result = unsupported()
     fun kakaoOpenRoom(room: String): Result = unsupported()
     fun kakaoSend(room: String, text: String): Result = unsupported()
