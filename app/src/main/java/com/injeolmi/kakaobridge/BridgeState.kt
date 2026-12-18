@@ -1,7 +1,6 @@
 package com.injeolmi.kakaobridge
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 data class Incoming(val id: Long, val room: String, val sender: String, val text: String, val timeMs: Long, val replyable: Boolean)
@@ -247,23 +246,3 @@ object BridgeState {
     }
 }
 
-/** 3 auth failures => Kill-Switch-level lock for 30 min. Manual recovery only (Kill Switch off in app). */
-object AuthGuard {
-    const val MAX_FAILURES = 3
-    const val LOCK_MS = 30 * 60 * 1000L
-    private val failures = AtomicInteger(0)
-    @Volatile private var lockedUntilMs = 0L
-    fun isLocked() = System.currentTimeMillis() < lockedUntilMs
-    fun lockedRemainingMs() = (lockedUntilMs - System.currentTimeMillis()).coerceAtLeast(0)
-    fun recordFailure(): Int {
-        val n = failures.incrementAndGet()
-        if (n >= MAX_FAILURES) {
-            lockedUntilMs = System.currentTimeMillis() + LOCK_MS
-            BridgeState.killSwitch.set(true)
-            BridgeState.clearAll()
-        }
-        return n
-    }
-    fun recordSuccess() { failures.set(0) }
-    fun reset() { failures.set(0); lockedUntilMs = 0L }
-}

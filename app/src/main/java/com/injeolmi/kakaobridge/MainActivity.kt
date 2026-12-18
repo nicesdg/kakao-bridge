@@ -70,7 +70,6 @@ class MainActivity : AppCompatActivity() {
             setOnCheckedChangeListener { _, checked ->
                 BridgeState.killSwitch.set(checked)
                 if (checked) { BridgeState.clearAll(); stopService(Intent(this@MainActivity, BridgeService::class.java)) }
-                else { AuthGuard.reset() } // manual recovery from auth lock
             } }
         layout.addView(kill)
         certView = TextView(this).apply {

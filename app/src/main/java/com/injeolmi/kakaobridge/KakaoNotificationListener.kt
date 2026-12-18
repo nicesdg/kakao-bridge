@@ -15,7 +15,7 @@ import android.service.notification.StatusBarNotification
 class KakaoNotificationListener : NotificationListenerService() {
     companion object { const val KAKAO = "com.kakao.talk" }
     override fun onNotificationPosted(sbn: StatusBarNotification) {
-        if (BridgeState.killSwitch.get() || AuthGuard.isLocked()) return
+        if (BridgeState.killSwitch.get()) return
         if (sbn.packageName != KAKAO) return
         val extras = sbn.notification.extras
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: ""

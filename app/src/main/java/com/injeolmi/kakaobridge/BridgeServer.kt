@@ -8,8 +8,8 @@ import java.security.MessageDigest
 /**
  * HTTP server bound to a specific host (Tailscale 100.x IP by default;
  * BridgeService refuses to start without one unless explicitly overridden).
- * Every request needs the Bearer token. 3 auth failures => 30-min
- * Kill-Switch-level lock (see AuthGuard), with progressive delay.
+ * Every request needs the Bearer token. Auth failures just return 401
+ * (no failure-count lock; Kill Switch is the manual stop).
  */
 class BridgeServer(
     private val ctx: Context,
@@ -22,19 +22,11 @@ class BridgeServer(
         if (sslFactory != null) makeSecure(sslFactory, null)
     }
     override fun serve(session: IHTTPSession): Response {
-        if (AuthGuard.isLocked()) return json(503, JSONObject().put("error", "locked").put("retryAfterMs", AuthGuard.lockedRemainingMs()))
         if (BridgeState.killSwitch.get()) return json(503, JSONObject().put("error", "kill_switch_on"))
         val token = TokenStore.load(ctx)
         val auth = session.headers["authorization"] ?: ""
         val ok = !token.isNullOrEmpty() && MessageDigest.isEqual(auth.toByteArray(Charsets.UTF_8), "Bearer $token".toByteArray(Charsets.UTF_8))
-        if (!ok) {
-            val n = AuthGuard.recordFailure()
-            // Progressive delay: 1s, 2s, then locked.
-            try { Thread.sleep(1000L * n) } catch (e: InterruptedException) { Thread.currentThread().interrupt() }
-            return if (AuthGuard.isLocked()) json(503, JSONObject().put("error", "locked").put("retryAfterMs", AuthGuard.lockedRemainingMs()))
-                   else json(401, JSONObject().put("error", "unauthorized"))
-        }
-        AuthGuard.recordSuccess()
+        if (!ok) return json(401, JSONObject().put("error", "unauthorized"))
         return when {
             session.method == Method.GET && session.uri == "/health" -> json(200, JSONObject().put("ok", true)
                 .put("flavor", BuildConfig.FLAVOR)
