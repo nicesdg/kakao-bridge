@@ -7,6 +7,7 @@
         <package android:name="com.towneers.www" />
         <package android:name="se.volvo.vcc" />
         <package android:name="com.ehcg.app" />
+        <package android:name="com.skt.tmap.ku" />
     </queries>
     <application>
         <!-- User enables in Settings > Accessibility; config whitelists
