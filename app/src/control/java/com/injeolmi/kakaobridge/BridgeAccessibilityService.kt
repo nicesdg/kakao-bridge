@@ -41,7 +41,7 @@ class BridgeAccessibilityService : AccessibilityService() {
 
 object AccessibilityControl {
     /** KakaoTalk, Daangn, Volvo Cars, JaDE HR. Keep in sync with the XML config. */
-    val WHITELIST = setOf("com.kakao.talk", "com.towneers.www", "se.volvo.vcc", "com.ehcg.app", "com.skt.tmap.ku")
+    val WHITELIST = setOf("com.kakao.talk", "com.towneers.www", "se.volvo.vcc", "com.ehcg.app", "com.skt.tmap.ku", "kr.co.quicket")
     const val KAKAO = "com.kakao.talk"
     const val JADE_HR = "com.ehcg.app"
 
