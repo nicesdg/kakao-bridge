@@ -8,7 +8,8 @@
         <package android:name="se.volvo.vcc" />
         <package android:name="com.ehcg.app" />
         <package android:name="com.skt.tmap.ku" />
-    </queries>
+            <package android:name="kr.co.quicket" />
+        </queries>
     <application>
         <!-- User enables in Settings > Accessibility; config whitelists
              packages so other apps are never observed. -->
